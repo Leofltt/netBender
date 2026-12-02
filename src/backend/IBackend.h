@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include "static_buffer.h"
+#include "IBendableParameters.h"
 
 struct MethodProperties {
     std::string name = "";
@@ -37,7 +38,7 @@ struct LockedModel;
  * Allows decoupling high-level audio DSP and bending tools from specific inference runtimes
  * (such as LibTorch TorchScript, ONNX Runtime, or RT-Neural).
  */
-class IBackend {
+class IBackend : public IBendableParameters {
 public:
     using DataType = float;
     using BufferMap = std::map<std::string, StaticBuffer<float>>;
@@ -136,16 +137,7 @@ public:
     virtual auto get_higher_ratio() -> int = 0;
     virtual auto get_preferred_buffer_size() -> int { return 0; }
 
-    // Parameter Introspection & Bending
-    virtual auto get_available_layers() -> std::vector<std::string> = 0;
-    virtual auto get_layer_weights(std::string layer_name) -> std::vector<float> = 0;
-    virtual auto get_original_layer_weights(std::string layer_name) -> std::vector<float> = 0;
-    virtual auto get_layer_shape(std::string layer_name) -> std::vector<int64_t> = 0;
-    virtual auto set_layer_weights(std::string layer_name, const std::vector<float>& weights)
-        -> void = 0;
-    virtual auto reset_layer_weights(std::string layer_name) -> void = 0;
-    virtual auto reset_all_layer_weights() -> void = 0;
-    virtual auto reset_all_weights() -> void { reset_all_layer_weights(); }
+    // Model serialization (layer bending methods inherited from IBendableParameters)
     virtual auto save_model(std::string path) -> int = 0;
 
     // Attributes & Buffer Management (Max/MSP & PureData compatibility)

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,7 @@ namespace {
 struct SidecarParam {
     std::vector<int64_t> shape;
     std::vector<float> weights;
+    std::vector<float> original_weights;
 };
 
 struct SidecarData {
@@ -120,7 +122,8 @@ struct SidecarData {
             }
 
             param_order.push_back(name);
-            params[name] = SidecarParam{std::move(shape), std::move(data)};
+            auto orig = data;
+            params[name] = SidecarParam{std::move(shape), std::move(data), std::move(orig)};
         }
 
         if (method_param_inputs.find("forward") == method_param_inputs.end() &&
@@ -205,6 +208,71 @@ struct ExecuTorchSamplerBackend::Impl {
     ComponentProgram ae_encode;
     bool separate_decode{false};
     bool separate_encode{false};
+
+    static auto make_prefixed(const std::string& prefix, const std::string& raw) -> std::string {
+        if (raw.rfind(prefix, 0) == 0) {
+            return raw;
+        }
+        return prefix + raw;
+    }
+
+    auto find_param(const std::string& exposed_name) -> SidecarParam* {
+        auto search_comp = [&](ComponentProgram& comp, const std::string& prefix) -> SidecarParam* {
+            auto it = comp.sidecar.params.find(exposed_name);
+            if (it != comp.sidecar.params.end()) {
+                return &it->second;
+            }
+            if (exposed_name.rfind(prefix, 0) == 0) {
+                const std::string stripped = exposed_name.substr(prefix.size());
+                auto it2 = comp.sidecar.params.find(stripped);
+                if (it2 != comp.sidecar.params.end()) {
+                    return &it2->second;
+                }
+            }
+            return nullptr;
+        };
+
+        if (auto* p = search_comp(text_encoder, "prompt.")) {
+            return p;
+        }
+        if (auto* p = search_comp(number_cond, "prompt.")) {
+            return p;
+        }
+        if (auto* p = search_comp(dit, "dit.")) {
+            return p;
+        }
+        if (separate_decode) {
+            if (auto* p = search_comp(ae_decode, "ae.")) {
+                return p;
+            }
+        } else if (auto* p = search_comp(ae_main, "ae.")) {
+            return p;
+        }
+        if (separate_encode) {
+            if (auto* p = search_comp(ae_encode, "ae.")) {
+                return p;
+            }
+        }
+        return nullptr;
+    }
+
+    auto for_each_param(const std::function<void(const std::string&, SidecarParam&)>& fn) -> void {
+        auto visit = [&](ComponentProgram& comp, const std::string& prefix) {
+            for (const auto& name : comp.sidecar.param_order) {
+                auto it = comp.sidecar.params.find(name);
+                if (it != comp.sidecar.params.end()) {
+                    fn(make_prefixed(prefix, name), it->second);
+                }
+            }
+        };
+        visit(text_encoder, "prompt.");
+        visit(number_cond, "prompt.");
+        visit(dit, "dit.");
+        visit(separate_decode ? ae_decode : ae_main, "ae.");
+        if (separate_encode) {
+            visit(ae_encode, "ae.");
+        }
+    }
 #endif
 };
 
@@ -653,6 +721,89 @@ auto ExecuTorchSamplerBackend::encode_audio(const std::vector<const float*>& aud
     (void)out_latent_frames;
     m_last_error = "ExecuTorch C++ runtime is not enabled";
     return false;
+#endif
+}
+
+auto ExecuTorchSamplerBackend::get_available_layers() -> std::vector<std::string> {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<std::string> layers;
+    m_impl->for_each_param(
+        [&](const std::string& exposed, SidecarParam&) { layers.push_back(exposed); });
+    return layers;
+#else
+    return {};
+#endif
+}
+
+auto ExecuTorchSamplerBackend::get_layer_weights(std::string layer_name) -> std::vector<float> {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (auto* p = m_impl->find_param(layer_name)) {
+        return p->weights;
+    }
+#else
+    (void)layer_name;
+#endif
+    return {};
+}
+
+auto ExecuTorchSamplerBackend::get_original_layer_weights(std::string layer_name)
+    -> std::vector<float> {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (auto* p = m_impl->find_param(layer_name)) {
+        return p->original_weights;
+    }
+#else
+    (void)layer_name;
+#endif
+    return {};
+}
+
+auto ExecuTorchSamplerBackend::get_layer_shape(std::string layer_name) -> std::vector<int64_t> {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (auto* p = m_impl->find_param(layer_name)) {
+        return p->shape;
+    }
+#else
+    (void)layer_name;
+#endif
+    return {};
+}
+
+auto ExecuTorchSamplerBackend::set_layer_weights(std::string layer_name,
+                                                 const std::vector<float>& weights) -> void {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (auto* p = m_impl->find_param(layer_name)) {
+        if (weights.size() == p->weights.size()) {
+            std::memcpy(p->weights.data(), weights.data(), weights.size() * sizeof(float));
+        }
+    }
+#else
+    (void)layer_name;
+    (void)weights;
+#endif
+}
+
+auto ExecuTorchSamplerBackend::reset_layer_weights(std::string layer_name) -> void {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (auto* p = m_impl->find_param(layer_name)) {
+        p->weights = p->original_weights;
+    }
+#else
+    (void)layer_name;
+#endif
+}
+
+auto ExecuTorchSamplerBackend::reset_all_layer_weights() -> void {
+#if defined(NETBENDER_HAS_EXECUTORCH) && NETBENDER_HAS_EXECUTORCH
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_impl->for_each_param(
+        [](const std::string&, SidecarParam& p) { p.weights = p.original_weights; });
 #endif
 }
 

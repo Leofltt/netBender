@@ -9,7 +9,8 @@ auto BendingManager::classify_layer(const std::string& name) -> LayerCategory {
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (lower.find("norm") != std::string::npos || lower.find("weight_g") != std::string::npos ||
-        lower.find("gamma") != std::string::npos) {
+        lower.find("gamma") != std::string::npos || lower.find("dyt") != std::string::npos ||
+        lower.find("to_scale_shift_gate") != std::string::npos) {
         return LayerCategory::Norm;
     }
     if (lower.find("bias") != std::string::npos) {
@@ -20,7 +21,8 @@ auto BendingManager::classify_layer(const std::string& name) -> LayerCategory {
         return LayerCategory::Activation;
     }
     if (lower.find("attn") != std::string::npos || lower.find("attention") != std::string::npos ||
-        lower.find("qkv") != std::string::npos || lower.find("self_attn") != std::string::npos) {
+        lower.find("qkv") != std::string::npos || lower.find("self_attn") != std::string::npos ||
+        lower.find("cross_attn") != std::string::npos) {
         return LayerCategory::Attention;
     }
     if (lower.find("lstm") != std::string::npos || lower.find("gru") != std::string::npos ||
@@ -31,10 +33,25 @@ auto BendingManager::classify_layer(const std::string& name) -> LayerCategory {
         return LayerCategory::Conv;
     }
     if (lower.find("linear") != std::string::npos || lower.find("dense") != std::string::npos ||
-        lower.find("fc") != std::string::npos || lower.find("proj") != std::string::npos) {
+        lower.find("fc") != std::string::npos || lower.find("proj") != std::string::npos ||
+        lower.find("to_cond_embed") != std::string::npos ||
+        lower.find("glu_proj") != std::string::npos) {
         return LayerCategory::Linear;
     }
     return LayerCategory::Other;
+}
+
+auto BendingManager::classify_subsystem(const std::string& name) -> LayerSubsystem {
+    if (name.rfind("prompt.", 0) == 0) {
+        return LayerSubsystem::PromptHead;
+    }
+    if (name.rfind("dit.", 0) == 0) {
+        return LayerSubsystem::DiT;
+    }
+    if (name.rfind("ae.", 0) == 0) {
+        return LayerSubsystem::Autoencoder;
+    }
+    return LayerSubsystem::Other;
 }
 
 auto BendingManager::get_layer_state(const std::string& layer_name) const -> LayerBendingState {
@@ -217,9 +234,10 @@ auto BendingManager::update_audio_envelope(float peak) noexcept NETBENDER_NONBLO
     m_audio_envelope.store(std::max(peak, prev * 0.95f));
 }
 
-auto BendingManager::apply_bending(IBackend* backend, const std::string& active_layer_name,
-                                   float param_scale, float param_offset, float param_heat,
-                                   float param_memory, bool param_short_active) -> void {
+auto BendingManager::apply_bending(IBendableParameters* backend,
+                                   const std::string& active_layer_name, float param_scale,
+                                   float param_offset, float param_heat, float param_memory,
+                                   bool param_short_active) -> void {
     if (backend == nullptr) {
         return;
     }

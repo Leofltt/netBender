@@ -54,6 +54,7 @@ auto SamplerEngine::load_bundle(const std::string& manifest_path, bool use_gpu) 
             return false;
         }
     }
+    m_bending_manager.clear_all_layer_bending();
     m_clear_cache_pending.store(true, std::memory_order_release);
     m_stage.store(GenerationProgress::Stage::Idle, std::memory_order_release);
     return true;
@@ -288,6 +289,8 @@ auto SamplerEngine::worker_loop() -> void {
         if (m_clear_cache_pending.exchange(false, std::memory_order_acquire)) {
             m_prompt_cache.clear();
         }
+
+        m_bending_manager.apply_bending(m_backend.get(), "", 1.0f, 0.0f, 0.0f, -1.0f, false);
 
         SamplerPrompter prompter(*m_backend, m_tokenizer);
         double total_elapsed_ms = 0.0;

@@ -1,4 +1,5 @@
 #include "MockSamplerBackend.h"
+#include "../backend/bending/BendingManager.h"
 #include "../backend/bending/PromptBendingEngine.h"
 #include "../backend/sampler/DiffusionSchedule.h"
 #include "../backend/sampler/SamplerBundleLoader.h"
@@ -637,6 +638,51 @@ auto test_prompt_bending_engine() -> void {
     CHECK(d_only.data[1] == b.data[1]);
 }
 
+auto test_sa3_bending_classification() -> void {
+    CHECK(BendingManager::classify_subsystem("prompt.encoder.block.0.dyt.alpha") ==
+          LayerSubsystem::PromptHead);
+    CHECK(BendingManager::classify_subsystem("dit.blocks.0.cross_attn.q_norm.weight") ==
+          LayerSubsystem::DiT);
+    CHECK(BendingManager::classify_subsystem("ae.decoder.layers.0.weight_g") ==
+          LayerSubsystem::Autoencoder);
+    CHECK(BendingManager::classify_subsystem("generator.conv_in.weight") == LayerSubsystem::Other);
+
+    CHECK(BendingManager::classify_layer("dit.blocks.0.dyt.gamma") == LayerCategory::Norm);
+    CHECK(BendingManager::classify_layer("dit.blocks.0.self_attn.q_norm.weight") ==
+          LayerCategory::Norm);
+    CHECK(BendingManager::classify_layer("dit.blocks.0.cross_attn.to_q.weight") ==
+          LayerCategory::Attention);
+    CHECK(BendingManager::classify_layer("dit.blocks.0.ff.glu_proj.weight") ==
+          LayerCategory::Linear);
+    CHECK(BendingManager::classify_layer("dit.to_cond_embed.weight") == LayerCategory::Linear);
+
+    // Verify BendingManager::apply_bending works on IBendableParameters* directly
+    struct MockBendable final : public IBendableParameters {
+        std::vector<float> orig{1.0f, -2.0f, 3.0f, -4.0f};
+        std::vector<float> live{1.0f, -2.0f, 3.0f, -4.0f};
+        auto get_available_layers() -> std::vector<std::string> override {
+            return {"dit.blocks.0.dyt.gamma"};
+        }
+        auto get_layer_weights(std::string) -> std::vector<float> override { return live; }
+        auto get_original_layer_weights(std::string) -> std::vector<float> override { return orig; }
+        auto get_layer_shape(std::string) -> std::vector<int64_t> override { return {4}; }
+        auto set_layer_weights(std::string, const std::vector<float>& w) -> void override {
+            live = w;
+        }
+        auto reset_layer_weights(std::string) -> void override { live = orig; }
+        auto reset_all_layer_weights() -> void override { live = orig; }
+    };
+    MockBendable mock;
+    BendingManager mgr;
+    mgr.set_layer_scale("dit.blocks.0.dyt.gamma", 2.0f);
+    mgr.apply_bending(&mock, "", 1.0f, 0.0f, 0.0f, -1.0f, false);
+    CHECK(std::abs(mock.live[0] - 2.0f) < 1e-5f);
+    CHECK(std::abs(mock.live[1] - (-4.0f)) < 1e-5f);
+    mgr.clear_all_layer_bending();
+    mgr.apply_bending(&mock, "", 1.0f, 0.0f, 0.0f, -1.0f, false);
+    CHECK(std::abs(mock.live[0] - 1.0f) < 1e-5f);
+}
+
 }  // namespace
 
 int main() {
@@ -647,6 +693,7 @@ int main() {
     test_sampler_prompter_end_to_end();
     test_sampler_engine_async_and_playback();
     test_prompt_bending_engine();
+    test_sa3_bending_classification();
     std::cout << "test_sampler_core: all checks passed\n";
     return 0;
 }

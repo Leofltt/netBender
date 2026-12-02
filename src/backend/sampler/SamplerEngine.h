@@ -4,6 +4,7 @@
 #include "SamplerPrompter.h"
 #include "SamplerTypes.h"
 #include "TextTokenizer.h"
+#include "../bending/BendingManager.h"
 #include "../dsp/RtGate.h"
 #include "../dsp/SafetySentry.h"
 #include "../dsp/rtsan_utils.h"
@@ -44,6 +45,18 @@ public:
     [[nodiscard]] auto is_loaded() const -> bool;
     [[nodiscard]] auto get_metadata() const -> const SamplerBundleMetadata&;
     [[nodiscard]] auto get_last_error() const -> std::string;
+    [[nodiscard]] auto get_bendable_parameters() noexcept -> IBendableParameters* {
+        return m_backend.get();
+    }
+    [[nodiscard]] auto get_bending_manager() noexcept -> BendingManager& {
+        return m_bending_manager;
+    }
+    [[nodiscard]] auto get_bending_manager() const noexcept -> const BendingManager& {
+        return m_bending_manager;
+    }
+    auto invalidate_prompt_cache() noexcept -> void {
+        m_clear_cache_pending.store(true, std::memory_order_release);
+    }
 
     auto prepare(double host_sample_rate, int max_block_size) -> void;
 
@@ -168,6 +181,7 @@ private:
     std::atomic<bool> m_clear_cache_pending{false};
     std::atomic<int> m_slot_count{4};
     PromptEmbeddingCache m_prompt_cache;
+    BendingManager m_bending_manager;
 
     // Progress & slot state
     std::atomic<GenerationProgress::Stage> m_stage{GenerationProgress::Stage::Idle};

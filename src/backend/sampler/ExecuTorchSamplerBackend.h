@@ -42,6 +42,17 @@ public:
     auto encode_audio(const std::vector<const float*>& audio_in, int num_samples,
                       std::vector<float>& z_out, int& out_latent_frames) -> bool override;
 
+    // IBendableParameters
+    [[nodiscard]] auto get_available_layers() -> std::vector<std::string> override;
+    [[nodiscard]] auto get_layer_weights(std::string layer_name) -> std::vector<float> override;
+    [[nodiscard]] auto get_original_layer_weights(std::string layer_name)
+        -> std::vector<float> override;
+    [[nodiscard]] auto get_layer_shape(std::string layer_name) -> std::vector<int64_t> override;
+    auto set_layer_weights(std::string layer_name, const std::vector<float>& weights)
+        -> void override;
+    auto reset_layer_weights(std::string layer_name) -> void override;
+    auto reset_all_layer_weights() -> void override;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

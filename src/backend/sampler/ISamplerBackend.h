@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SamplerTypes.h"
+#include "../IBendableParameters.h"
 
 #include <string>
 #include <vector>
@@ -12,9 +13,28 @@ namespace netbender::sampler {
  * (prompting head, DiT velocity predictor, and autoencoder).
  * Implementations (ExecuTorch, ONNX, LibTorch) isolate runtime headers in their `.cpp` files.
  */
-class ISamplerBackend {
+class ISamplerBackend : public IBendableParameters {
 public:
-    virtual ~ISamplerBackend() = default;
+    ~ISamplerBackend() override = default;
+
+    // Default no-op IBendableParameters overrides (non-bendable bundles / mocks)
+    [[nodiscard]] auto get_available_layers() -> std::vector<std::string> override { return {}; }
+    [[nodiscard]] auto get_layer_weights(std::string /*layer_name*/)
+        -> std::vector<float> override {
+        return {};
+    }
+    [[nodiscard]] auto get_original_layer_weights(std::string /*layer_name*/)
+        -> std::vector<float> override {
+        return {};
+    }
+    [[nodiscard]] auto get_layer_shape(std::string /*layer_name*/)
+        -> std::vector<int64_t> override {
+        return {};
+    }
+    auto set_layer_weights(std::string /*layer_name*/, const std::vector<float>& /*weights*/)
+        -> void override {}
+    auto reset_layer_weights(std::string /*layer_name*/) -> void override {}
+    auto reset_all_layer_weights() -> void override {}
 
     /** Loads a `.nbsampler.json` bundle and prepares inference components. Returns 0 on success. */
     virtual auto load_bundle(const std::string& manifest_path, bool use_gpu = true) -> int = 0;
