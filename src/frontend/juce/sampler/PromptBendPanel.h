@@ -21,6 +21,7 @@ public:
         float cfg_scale{1.0f};
         float duration_sec{6.0f};
         int steps{8};
+        netbender::sampler::SlotGenMode gen_mode{netbender::sampler::SlotGenMode::Regen};
     };
 
     PromptBendPanel();
@@ -39,6 +40,7 @@ public:
     [[nodiscard]] auto is_bend_enabled() const -> bool;
     [[nodiscard]] auto get_duration_sec() const -> float;
     [[nodiscard]] auto get_steps() const -> int;
+    [[nodiscard]] auto get_gen_mode() const -> netbender::sampler::SlotGenMode;
     auto set_duration_range(double min_v, double max_v) -> void;
 
     auto paint(juce::Graphics& g) -> void override;
@@ -100,4 +102,7 @@ private:
     juce::Slider m_duration_slider;
     juce::Label m_steps_label{"", "STEPS"};
     juce::Slider m_steps_slider;
+    juce::TextButton m_mode_regen_btn{"REGEN"};
+    juce::TextButton m_mode_inpaint_btn{"INPAINT"};
+    juce::TextButton m_mode_cont_btn{"CONT"};
 };

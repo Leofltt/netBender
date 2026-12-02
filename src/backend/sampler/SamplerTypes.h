@@ -134,6 +134,13 @@ struct PromptBendingConfig {
     float pingpong_noise_scale{1.0f};
 };
 
+/** Per-slot generation mode when regenerating an existing sample. */
+enum class SlotGenMode {
+    Regen = 0,
+    Inpaint,
+    Continue,
+};
+
 /** User parameters for a single text-to-audio generation pass. */
 struct GenerationRequest {
     std::string prompt;
@@ -148,6 +155,11 @@ struct GenerationRequest {
     uint64_t seed{42};
     bool decode_audio{true};
     PromptBendingConfig prompt_bend;
+    SlotGenMode gen_mode{SlotGenMode::Regen};
+    std::vector<float> source_latents;
+    int source_latent_frames{0};
+    float inpaint_start_norm{0.0f};
+    float inpaint_end_norm{1.0f};
 };
 
 /** Fine-grained generation stage and step progress emitted during sampling. */

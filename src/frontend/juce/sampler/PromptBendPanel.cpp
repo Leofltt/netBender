@@ -144,6 +144,20 @@ PromptBendPanel::PromptBendPanel() {
     setup_slider(m_cfg_label, m_cfg_slider, -3.0, 5.0, 0.1, 1.0);
     setup_slider(m_duration_label, m_duration_slider, 1.0, 11.5, 0.5, 6.0);
     setup_slider(m_steps_label, m_steps_slider, 1.0, 16.0, 1.0, 8.0);
+
+    for (auto* btn : {&m_mode_regen_btn, &m_mode_inpaint_btn, &m_mode_cont_btn}) {
+        btn->setRadioGroupId(101);
+        btn->setClickingTogglesState(true);
+        btn->setColour(juce::TextButton::buttonOnColourId, UIConstants::Colors::violet);
+        btn->setColour(juce::TextButton::buttonColourId, UIConstants::Colors::surface_card);
+        btn->onClick = [this]() {
+            if (on_state_edited) {
+                on_state_edited();
+            }
+        };
+        addAndMakeVisible(*btn);
+    }
+    m_mode_regen_btn.setToggleState(true, juce::dontSendNotification);
 }
 
 auto PromptBendPanel::set_active_corners(const std::array<bool, 4>& active) -> void {
@@ -160,7 +174,8 @@ auto PromptBendPanel::notify_bend_changed() -> void {
 }
 
 auto PromptBendPanel::get_state(const std::array<std::string, 4>& prompts) const -> State {
-    return State{build_config(prompts), get_cfg_scale(), get_duration_sec(), get_steps()};
+    return State{build_config(prompts), get_cfg_scale(), get_duration_sec(), get_steps(),
+                 get_gen_mode()};
 }
 
 auto PromptBendPanel::load_state(const State& state) -> void {
@@ -192,6 +207,11 @@ auto PromptBendPanel::load_state(const State& state) -> void {
     m_noise_slider.setValue(std::clamp(cfg.pingpong_noise_scale, 0.80f, 1.20f),
                             juce::dontSendNotification);
     m_cfg_slider.setValue(state.cfg_scale, juce::dontSendNotification);
+
+    using Mode = netbender::sampler::SlotGenMode;
+    m_mode_regen_btn.setToggleState(state.gen_mode == Mode::Regen, juce::dontSendNotification);
+    m_mode_inpaint_btn.setToggleState(state.gen_mode == Mode::Inpaint, juce::dontSendNotification);
+    m_mode_cont_btn.setToggleState(state.gen_mode == Mode::Continue, juce::dontSendNotification);
 }
 
 auto PromptBendPanel::reset_all() -> void {
@@ -206,6 +226,7 @@ auto PromptBendPanel::reset_all() -> void {
     m_t_warp_slider.setValue(1.0, juce::dontSendNotification);
     m_noise_slider.setValue(1.0, juce::dontSendNotification);
     m_cfg_slider.setValue(1.0, juce::dontSendNotification);
+    m_mode_regen_btn.setToggleState(true, juce::dontSendNotification);
 }
 
 auto PromptBendPanel::is_bend_enabled() const -> bool {
@@ -222,6 +243,16 @@ auto PromptBendPanel::get_duration_sec() const -> float {
 
 auto PromptBendPanel::get_steps() const -> int {
     return static_cast<int>(m_steps_slider.getValue());
+}
+
+auto PromptBendPanel::get_gen_mode() const -> netbender::sampler::SlotGenMode {
+    if (m_mode_inpaint_btn.getToggleState()) {
+        return netbender::sampler::SlotGenMode::Inpaint;
+    }
+    if (m_mode_cont_btn.getToggleState()) {
+        return netbender::sampler::SlotGenMode::Continue;
+    }
+    return netbender::sampler::SlotGenMode::Regen;
 }
 
 auto PromptBendPanel::set_duration_range(double min_v, double max_v) -> void {
@@ -301,4 +332,13 @@ auto PromptBendPanel::resized() -> void {
     place_slider(m_t_warp_label, m_t_warp_slider);
     place_slider(m_noise_label, m_noise_slider);
     place_slider(m_cfg_label, m_cfg_slider);
+
+    area.removeFromTop(6);
+    auto mode_row = area.removeFromTop(22);
+    const int btn_w = std::max(40, (mode_row.getWidth() - 8) / 3);
+    m_mode_regen_btn.setBounds(mode_row.removeFromLeft(btn_w));
+    mode_row.removeFromLeft(4);
+    m_mode_inpaint_btn.setBounds(mode_row.removeFromLeft(btn_w));
+    mode_row.removeFromLeft(4);
+    m_mode_cont_btn.setBounds(mode_row);
 }

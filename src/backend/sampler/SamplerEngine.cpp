@@ -350,13 +350,18 @@ auto SamplerEngine::worker_loop() -> void {
             const auto [auto_start, auto_end] =
                 detect_nonsilent_region(slot->audio, slot->num_samples, slot->sample_rate, -84.0f);
 
+            bool had_prev_audio = false;
             {
                 std::lock_guard<std::mutex> snap_lock(m_snapshot_mutex);
                 ScopedReconfigureGate gate(m_slot_gate);
+                const auto& prev = m_slots[static_cast<size_t>(slot_idx)];
+                had_prev_audio = (prev && prev->num_samples > 0);
                 m_slots[static_cast<size_t>(slot_idx)] = std::move(slot);
             }
 
-            set_loop_region(slot_idx, auto_start, auto_end);
+            if (!had_prev_audio) {
+                set_loop_region(slot_idx, auto_start, auto_end);
+            }
             m_slot_generation_ids[static_cast<size_t>(slot_idx)].fetch_add(
                 1, std::memory_order_acq_rel);
             m_slot_generation_id.fetch_add(1, std::memory_order_acq_rel);

@@ -556,6 +556,16 @@ auto SamplerMainComponent::trigger_generation(uint32_t override_slot_mask) -> vo
         if (req.prompt_bend.enabled) {
             req.cfg_scale = st.cfg_scale;
         }
+        if (st.gen_mode != netbender::sampler::SlotGenMode::Regen) {
+            const auto snap = m_engine.get_slot_snapshot(i);
+            if (snap && !snap->latents.empty() && snap->latent_frames > 0) {
+                req.gen_mode = st.gen_mode;
+                req.source_latents = snap->latents;
+                req.source_latent_frames = snap->latent_frames;
+                req.inpaint_start_norm = m_engine.get_loop_start(i);
+                req.inpaint_end_norm = m_engine.get_loop_end(i);
+            }
+        }
     }
     m_engine.request_generate_slots(slot_reqs, slot_mask);
 }

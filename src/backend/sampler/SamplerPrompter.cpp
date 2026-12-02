@@ -240,8 +240,48 @@ auto SamplerPrompter::generate(const GenerationRequest& req, GeneratedSample& ou
                            meta.sample_rate, meta.downsampling_ratio);
 
     const int ic_dim = std::max(1, meta.input_concat_dim);
-    const std::vector<float> input_concat(
+    std::vector<float> input_concat(
         static_cast<size_t>(ic_dim) * static_cast<size_t>(latent_frames), 0.0f);
+
+    if (req.gen_mode != SlotGenMode::Regen && ic_dim >= latent_dim + 1 &&
+        req.source_latent_frames > 0 &&
+        req.source_latents.size() >=
+            static_cast<size_t>(latent_dim) * static_cast<size_t>(req.source_latent_frames)) {
+        const int src_frames = req.source_latent_frames;
+        const int copy_frames = std::min(latent_frames, effective_frames);
+        auto copy_frame = [&](int dst_t, int src_t) {
+            if (dst_t < 0 || dst_t >= latent_frames || src_t < 0 || src_t >= src_frames) {
+                return;
+            }
+            input_concat[static_cast<size_t>(dst_t)] = 1.0f;  // inpaint_mask channel
+            for (int c = 0; c < latent_dim; ++c) {
+                const float v = req.source_latents[static_cast<size_t>(c) * src_frames + src_t];
+                input_concat[static_cast<size_t>(c + 1) * latent_frames + dst_t] = v;
+            }
+        };
+
+        if (req.gen_mode == SlotGenMode::Inpaint) {
+            const int active_frames = std::min(src_frames, copy_frames);
+            const int inp_s =
+                std::clamp(static_cast<int>(std::floor(req.inpaint_start_norm * active_frames)), 0,
+                           std::max(0, active_frames - 1));
+            const int inp_e =
+                std::clamp(static_cast<int>(std::ceil(req.inpaint_end_norm * active_frames)),
+                           inp_s + 1, active_frames);
+            for (int t = 0; t < active_frames; ++t) {
+                if (t < inp_s || t >= inp_e) {
+                    copy_frame(t, t);
+                }
+            }
+        } else if (req.gen_mode == SlotGenMode::Continue) {
+            const int active_src = std::min(src_frames, effective_frames);
+            const int prefix_frames = std::clamp(active_src / 4, 1, std::max(1, copy_frames / 2));
+            const int src_offset = std::max(0, active_src - prefix_frames);
+            for (int t = 0; t < prefix_frames; ++t) {
+                copy_frame(t, src_offset + t);
+            }
+        }
+    }
 
     const size_t latent_elems =
         static_cast<size_t>(latent_dim) * static_cast<size_t>(latent_frames);

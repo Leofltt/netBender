@@ -195,13 +195,24 @@ auto SamplerWaveformView::paint(juce::Graphics& g) -> void {
 
     // Loop Start / End handles (full view)
     if (!m_compact_mode) {
+        constexpr float k_tri_sz = 12.0f;
+        const float top_y = bounds.getY();
+
         g.setColour(UIConstants::Colors::magenta);
-        g.drawVerticalLine(static_cast<int>(lx0), bounds.getY(), bounds.getBottom());
-        g.fillRect(lx0 - 3.0f, bounds.getY(), 7.0f, 12.0f);
+        g.drawLine(lx0, top_y, lx0, bounds.getBottom(), 2.0f);
+        juce::Path start_tri;
+        start_tri.addTriangle(lx0, top_y, lx0 + k_tri_sz, top_y, lx0, top_y + k_tri_sz);
+        g.fillPath(start_tri);
+        g.setColour(UIConstants::Colors::surface_dark);
+        g.strokePath(start_tri, juce::PathStrokeType(1.0f));
 
         g.setColour(UIConstants::Colors::lavender);
-        g.drawVerticalLine(static_cast<int>(lx1), bounds.getY(), bounds.getBottom());
-        g.fillRect(lx1 - 4.0f, bounds.getY(), 7.0f, 12.0f);
+        g.drawLine(lx1, top_y, lx1, bounds.getBottom(), 2.0f);
+        juce::Path end_tri;
+        end_tri.addTriangle(lx1, top_y, lx1 - k_tri_sz, top_y, lx1, top_y + k_tri_sz);
+        g.fillPath(end_tri);
+        g.setColour(UIConstants::Colors::surface_dark);
+        g.strokePath(end_tri, juce::PathStrokeType(1.0f));
     }
 
     // Playhead
