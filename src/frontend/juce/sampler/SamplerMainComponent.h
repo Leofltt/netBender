@@ -5,6 +5,8 @@
 #include "ExportModal.h"
 #include "PromptBendPanel.h"
 #include "SamplerEngine.h"
+#include "SamplerWeightBendPanel.h"
+#include "SamplerWeightCanvas.h"
 #include "WaveformView.h"
 
 #include <array>
@@ -66,6 +68,7 @@ private:
     [[nodiscard]] auto collect_prompts() const -> std::array<std::string, 4>;
     auto update_load_button_style(bool loaded) -> void;
     auto sync_active_prompt_corners() -> void;
+    auto update_center_visibility() -> void;
 
     FlatLookAndFeel m_look_and_feel;
     netbender::sampler::SamplerEngine m_engine;
@@ -109,16 +112,25 @@ private:
         m_focus_slot_buttons;
     juce::Label m_focus_info_label;
 
-    // Waveforms (Grid + Focus) & Prompt Bend Panel
+    // Waveforms (Grid + Focus) & Right-Hand Tabbed Bend Panels
     std::array<SamplerWaveformView, netbender::sampler::SamplerEngine::k_max_slots> m_grid_views;
     SamplerWaveformView m_focus_view;
+    SamplerWeightCanvas m_weight_canvas{m_engine.get_bendable_parameters(),
+                                        m_engine.get_bending_manager()};
+    juce::TextButton m_tab_prompt_btn{"PROMPT"};
+    juce::TextButton m_tab_weights_btn{"WEIGHTS"};
     PromptBendPanel m_bend_panel;
+    SamplerWeightBendPanel m_weight_panel{m_engine.get_bendable_parameters(),
+                                          m_engine.get_bending_manager()};
     std::array<PromptBendPanel::State, netbender::sampler::SamplerEngine::k_max_slots>
         m_slot_bend_states{};
     int m_loaded_bend_slot{0};
     int m_user_selected_slot{0};
     int m_auto_regen_target_slot{0};
     bool m_bundle_loaded{false};
+    bool m_show_weight_canvas{false};
+    bool m_weight_peek_active{false};
+    juce::uint32 m_weight_peek_deadline_ms{0};
     bool m_auto_regen_pending{false};
     juce::uint32 m_auto_regen_deadline_ms{0};
 

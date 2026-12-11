@@ -213,6 +213,75 @@ SamplerMainComponent::SamplerMainComponent(const juce::String& initial_bundle_pa
     };
     addAndMakeVisible(m_bend_panel);
 
+    auto setup_tab = [this](juce::TextButton& btn, bool show_weights_tab) {
+        btn.setRadioGroupId(102);
+        btn.setClickingTogglesState(true);
+        btn.setColour(juce::TextButton::buttonOnColourId, UIConstants::Colors::violet);
+        btn.setColour(juce::TextButton::buttonColourId, UIConstants::Colors::surface_card);
+        btn.onClick = [this, show_weights_tab]() {
+            m_bend_panel.setVisible(!show_weights_tab);
+            m_weight_panel.setVisible(show_weights_tab);
+            if (!show_weights_tab) {
+                m_show_weight_canvas = false;
+                m_weight_peek_active = false;
+                m_weight_panel.set_canvas_shown(false);
+            }
+            update_center_visibility();
+            resized();
+        };
+        addAndMakeVisible(btn);
+    };
+    setup_tab(m_tab_prompt_btn, false);
+    setup_tab(m_tab_weights_btn, true);
+    m_tab_prompt_btn.setToggleState(true, juce::dontSendNotification);
+
+    m_weight_canvas.on_weights_edited = [this](const std::string& layer) {
+        if (layer.empty() ||
+            BendingManager::classify_subsystem(layer) == LayerSubsystem::PromptHead) {
+            m_engine.invalidate_prompt_cache();
+        }
+        if (m_engine.is_loaded()) {
+            m_auto_regen_target_slot = m_user_selected_slot;
+            m_auto_regen_pending = true;
+            m_auto_regen_deadline_ms = juce::Time::getMillisecondCounter() + 150;
+        }
+    };
+    addChildComponent(m_weight_canvas);
+
+    m_weight_panel.on_toggle_canvas = [this](bool show) {
+        m_show_weight_canvas = show;
+        m_weight_peek_active = false;
+        update_center_visibility();
+    };
+    m_weight_panel.on_layer_selected = [this](const std::string& layer) {
+        m_weight_canvas.set_active_layer(layer);
+    };
+    m_weight_panel.on_drag_peek_start = [this]() {
+        if (!m_show_weight_canvas) {
+            m_weight_peek_active = true;
+            m_weight_peek_deadline_ms = 0;
+            update_center_visibility();
+        }
+    };
+    m_weight_panel.on_drag_peek_end = [this]() {
+        if (m_weight_peek_active) {
+            m_weight_peek_deadline_ms = juce::Time::getMillisecondCounter() + 400;
+        }
+    };
+    m_weight_panel.on_canvas_repaint = [this]() { m_weight_canvas.repaint(); };
+    m_weight_panel.on_weight_changed = [this](const std::string& layer) {
+        if (layer.empty() ||
+            BendingManager::classify_subsystem(layer) == LayerSubsystem::PromptHead) {
+            m_engine.invalidate_prompt_cache();
+        }
+        if (m_engine.is_loaded()) {
+            m_auto_regen_target_slot = m_user_selected_slot;
+            m_auto_regen_pending = true;
+            m_auto_regen_deadline_ms = juce::Time::getMillisecondCounter() + 150;
+        }
+    };
+    addChildComponent(m_weight_panel);
+
 #if defined(DEBUG) || defined(_DEBUG) || defined(NETBENDER_DEV_PROMPTS)
     juce::File dev_prompts =
         juce::File::getCurrentWorkingDirectory().getChildFile("dev_prompts.txt");
@@ -604,6 +673,7 @@ auto SamplerMainComponent::set_slot_count(int count) -> void {
     if (is_focus) {
         set_view_mode(ViewMode::Focus, m_engine.get_active_slot());
     } else {
+        update_center_visibility();
         resized();
         repaint();
     }
@@ -650,8 +720,26 @@ auto SamplerMainComponent::set_view_mode(ViewMode mode, int focus_slot) -> void 
         update_focus_info_label();
     }
 
+    update_center_visibility();
     resized();
     repaint();
+}
+
+auto SamplerMainComponent::update_center_visibility() -> void {
+    const bool show_weights = m_show_weight_canvas || m_weight_peek_active;
+    const bool is_focus = (m_view_mode == ViewMode::Focus);
+    const int slot_count = m_engine.get_slot_count();
+
+    m_weight_canvas.setVisible(show_weights);
+    m_back_to_grid_button.setVisible(!show_weights && is_focus);
+    m_focus_info_label.setVisible(!show_weights && is_focus);
+    m_focus_view.setVisible(!show_weights && is_focus);
+    for (int i = 0; i < netbender::sampler::SamplerEngine::k_max_slots; ++i) {
+        const bool in_range = (i < slot_count);
+        m_grid_views[static_cast<size_t>(i)].setVisible(!show_weights && !is_focus && in_range);
+        m_focus_slot_buttons[static_cast<size_t>(i)].setVisible(!show_weights && is_focus &&
+                                                                in_range);
+    }
 }
 
 auto SamplerMainComponent::update_focus_info_label() -> void {
@@ -838,6 +926,13 @@ auto SamplerMainComponent::export_slots_to_files(std::vector<int> slot_indices, 
 }
 
 auto SamplerMainComponent::timerCallback() -> void {
+    if (m_weight_peek_active && m_weight_peek_deadline_ms != 0 &&
+        juce::Time::getMillisecondCounter() >= m_weight_peek_deadline_ms) {
+        m_weight_peek_active = false;
+        m_weight_peek_deadline_ms = 0;
+        update_center_visibility();
+    }
+
     if (m_auto_regen_pending && juce::Time::getMillisecondCounter() >= m_auto_regen_deadline_ms) {
         m_auto_regen_pending = false;
         const int target = std::clamp(m_auto_regen_target_slot, 0, m_engine.get_slot_count() - 1);
@@ -856,6 +951,7 @@ auto SamplerMainComponent::timerCallback() -> void {
                 const double max_d = std::min(11.5, static_cast<double>(meta.max_duration_sec));
                 m_bend_panel.set_duration_range(1.0, max_d);
             }
+            m_weight_panel.refresh_layers();
         } else {
             m_bundle_label.setText("Load failed", juce::dontSendNotification);
             m_status_label.setText(m_load_error_text, juce::dontSendNotification);
@@ -1082,8 +1178,18 @@ auto SamplerMainComponent::resized() -> void {
 
     area.removeFromTop(10);
 
-    m_bend_panel.setBounds(area.removeFromRight(276));
+    auto right_col = area.removeFromRight(320);
+    auto tab_bar = right_col.removeFromTop(24);
+    const int tab_w = (tab_bar.getWidth() - 4) / 2;
+    m_tab_prompt_btn.setBounds(tab_bar.removeFromLeft(tab_w));
+    tab_bar.removeFromLeft(4);
+    m_tab_weights_btn.setBounds(tab_bar);
+    right_col.removeFromTop(4);
+    m_bend_panel.setBounds(right_col);
+    m_weight_panel.setBounds(right_col);
     area.removeFromRight(10);
+
+    m_weight_canvas.setBounds(area);
 
     // Center: Dynamic Grid (2x2, 4x2, 4x3) OR Focus Bar + Focus Waveform
     if (m_view_mode == ViewMode::Grid) {
