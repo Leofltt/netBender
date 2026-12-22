@@ -683,6 +683,44 @@ auto test_sa3_bending_classification() -> void {
     CHECK(std::abs(mock.live[0] - 1.0f) < 1e-5f);
 }
 
+auto test_sampler_latent_redecode() -> void {
+    const std::string tok_json = R"({
+        "version": "1.0",
+        "added_tokens": [{"id": 0, "content": "<pad>", "special": true}, {"id": 1, "content": "</s>", "special": true}],
+        "model": {"type": "Unigram", "unk_id": 0, "vocab": [["<pad>", 0.0], ["</s>", 0.0], ["test", -1.0]]}
+    })";
+    auto mock = std::make_unique<netbender::sampler::test::MockSamplerBackend>();
+    mock->init_synthetic("executorch", "coreml", 16, 44100, 4096, 8, 16);
+    SamplerEngine engine(std::move(mock));
+    CHECK(engine.load_tokenizer_from_json(tok_json, 8, 0, 1, true));
+    CHECK(engine.is_loaded());
+    engine.prepare(44100.0, 256);
+
+    GenerationRequest req;
+    req.prompt = "test";
+    req.duration_sec = 0.5f;
+    req.steps = 2;
+    req.seed = 42;
+    engine.request_generate_slots(req, 1u);
+    for (int i = 0; i < 200 && engine.get_slot_generation_id(0) == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto before = engine.get_slot_snapshot(0);
+    CHECK(before && !before->latents.empty());
+    const uint64_t gen_before = engine.get_slot_generation_id(0);
+
+    engine.get_latent_terrain().set_mode(LatentMode::Quantize);
+    engine.get_latent_terrain().set_depth(0.8f);
+    engine.get_latent_terrain().set_enabled(true);
+    engine.request_redecode_slot(0);
+    for (int i = 0; i < 200 && engine.get_slot_generation_id(0) == gen_before; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto after = engine.get_slot_snapshot(0);
+    CHECK(after && after->latents == before->latents);
+    CHECK(engine.get_slot_generation_id(0) > gen_before);
+}
+
 }  // namespace
 
 int main() {
@@ -694,6 +732,7 @@ int main() {
     test_sampler_engine_async_and_playback();
     test_prompt_bending_engine();
     test_sa3_bending_classification();
+    test_sampler_latent_redecode();
     std::cout << "test_sampler_core: all checks passed\n";
     return 0;
 }

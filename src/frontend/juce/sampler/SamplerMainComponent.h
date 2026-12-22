@@ -5,6 +5,7 @@
 #include "ExportModal.h"
 #include "PromptBendPanel.h"
 #include "SamplerEngine.h"
+#include "SamplerLatentPanel.h"
 #include "SamplerWeightBendPanel.h"
 #include "SamplerWeightCanvas.h"
 #include "WaveformView.h"
@@ -119,9 +120,11 @@ private:
                                         m_engine.get_bending_manager()};
     juce::TextButton m_tab_prompt_btn{"PROMPT"};
     juce::TextButton m_tab_weights_btn{"WEIGHTS"};
+    juce::TextButton m_tab_latent_btn{"LATENT"};
     PromptBendPanel m_bend_panel;
     SamplerWeightBendPanel m_weight_panel{m_engine.get_bendable_parameters(),
                                           m_engine.get_bending_manager()};
+    SamplerLatentPanel m_latent_panel{m_engine.get_latent_terrain()};
     std::array<PromptBendPanel::State, netbender::sampler::SamplerEngine::k_max_slots>
         m_slot_bend_states{};
     int m_loaded_bend_slot{0};

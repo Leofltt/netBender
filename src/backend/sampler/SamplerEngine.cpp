@@ -136,6 +136,16 @@ auto SamplerEngine::request_generate_slots(
     m_worker_cv.notify_one();
 }
 
+auto SamplerEngine::request_redecode_slot(int slot_idx) -> void {
+    const int clamped = std::clamp(slot_idx, 0, k_max_slots - 1);
+    {
+        std::lock_guard<std::mutex> lock(m_worker_mutex);
+        m_pending_redecode_slot = clamped;
+        m_has_pending_redecode = true;
+    }
+    m_worker_cv.notify_one();
+}
+
 auto SamplerEngine::cancel_generation() -> void {
     m_cancel_requested.store(true, std::memory_order_release);
 }
@@ -252,16 +262,27 @@ auto SamplerEngine::worker_loop() -> void {
     while (true) {
         std::array<GenerationRequest, k_max_slots> slot_reqs{};
         uint32_t slot_mask = 0;
+        bool do_redecode = false;
+        int redecode_slot = -1;
         {
             std::unique_lock<std::mutex> lock(m_worker_mutex);
-            m_worker_cv.wait(lock, [this]() { return m_stop_worker || m_has_pending_request; });
+            m_worker_cv.wait(lock, [this]() {
+                return m_stop_worker || m_has_pending_request || m_has_pending_redecode;
+            });
             if (m_stop_worker) {
                 break;
             }
-            slot_reqs = m_pending_requests;
-            slot_mask = m_pending_slot_mask;
-            m_has_pending_request = false;
-            m_cancel_requested.store(false, std::memory_order_release);
+            if (m_has_pending_redecode && !m_has_pending_request) {
+                do_redecode = true;
+                redecode_slot = m_pending_redecode_slot;
+                m_has_pending_redecode = false;
+            } else {
+                slot_reqs = m_pending_requests;
+                slot_mask = m_pending_slot_mask;
+                m_has_pending_request = false;
+                m_has_pending_redecode = false;
+                m_cancel_requested.store(false, std::memory_order_release);
+            }
         }
 
         if (!is_loaded()) {
@@ -269,6 +290,60 @@ auto SamplerEngine::worker_loop() -> void {
             m_last_error = "Sampler bundle not loaded";
             m_batch_current_slot.store(-1, std::memory_order_release);
             m_stage.store(GenerationProgress::Stage::Error, std::memory_order_release);
+            continue;
+        }
+
+        if (do_redecode && redecode_slot >= 0 && redecode_slot < k_max_slots) {
+            const auto prev_slot = get_slot_snapshot(redecode_slot);
+            if (!prev_slot || prev_slot->latents.empty() || prev_slot->latent_frames <= 0) {
+                continue;
+            }
+            std::vector<float> bent_latents = prev_slot->latents;
+            if (m_latent_terrain.is_enabled()) {
+                IBackend::LatentBuffer buf{bent_latents.data(), prev_slot->latent_dim,
+                                           prev_slot->latent_frames};
+                m_latent_terrain.apply_hook(buf);
+            }
+            m_bending_manager.apply_bending(m_backend.get(), "", 1.0f, 0.0f, 0.0f, -1.0f, false);
+
+            std::vector<std::vector<float>> decoded_audio;
+            if (!m_backend->decode_latents(bent_latents.data(), prev_slot->latent_frames,
+                                           decoded_audio)) {
+                std::lock_guard<std::mutex> lock(m_error_mutex);
+                m_last_error = m_backend->get_last_error();
+                continue;
+            }
+            if (prev_slot->num_samples > 0) {
+                for (auto& ch : decoded_audio) {
+                    if (static_cast<int>(ch.size()) > prev_slot->num_samples) {
+                        ch.resize(static_cast<size_t>(prev_slot->num_samples));
+                    }
+                }
+            }
+
+            auto updated = std::make_shared<SampleSlot>();
+            updated->num_samples =
+                decoded_audio.empty() ? 0 : static_cast<int>(decoded_audio[0].size());
+            updated->waveform_peaks = compute_waveform_peaks(decoded_audio, updated->num_samples);
+            updated->spectrogram =
+                compute_spectrogram(decoded_audio, updated->num_samples, prev_slot->sample_rate);
+            updated->audio = std::move(decoded_audio);
+            updated->latents = prev_slot->latents;
+            updated->sample_rate = prev_slot->sample_rate;
+            updated->latent_dim = prev_slot->latent_dim;
+            updated->latent_frames = prev_slot->latent_frames;
+            updated->duration_sec = prev_slot->duration_sec;
+            updated->prompt = prev_slot->prompt;
+            updated->seed = prev_slot->seed;
+
+            {
+                std::lock_guard<std::mutex> snap_lock(m_snapshot_mutex);
+                ScopedReconfigureGate gate(m_slot_gate);
+                m_slots[static_cast<size_t>(redecode_slot)] = std::move(updated);
+            }
+            m_slot_generation_ids[static_cast<size_t>(redecode_slot)].fetch_add(
+                1, std::memory_order_acq_rel);
+            m_slot_generation_id.fetch_add(1, std::memory_order_acq_rel);
             continue;
         }
 

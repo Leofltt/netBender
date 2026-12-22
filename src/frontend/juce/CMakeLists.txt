@@ -248,6 +248,8 @@ target_sources(netbender_sampler PRIVATE
     sampler/ExportModal.h
     sampler/PromptBendPanel.cpp
     sampler/PromptBendPanel.h
+    sampler/SamplerLatentPanel.cpp
+    sampler/SamplerLatentPanel.h
     sampler/SamplerWeightBendPanel.cpp
     sampler/SamplerWeightBendPanel.h
     sampler/SamplerWeightCanvas.cpp

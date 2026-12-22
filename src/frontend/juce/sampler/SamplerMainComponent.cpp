@@ -2,7 +2,6 @@
 #include "../ui/UIConstants.h"
 
 #include <algorithm>
-#include <cmath>
 #include <random>
 
 namespace {
@@ -12,7 +11,7 @@ auto format_stage(netbender::sampler::GenerationProgress::Stage stage, int cur, 
     using Stage = netbender::sampler::GenerationProgress::Stage;
     const juce::String prefix =
         (batch_total > 1 && batch_idx > 0)
-            ? ("Slot " + juce::String(batch_idx) + "/" + juce::String(batch_total) + " — ")
+            ? ("Slot " + juce::String(batch_idx) + "/" + juce::String(batch_total) + " - ")
             : juce::String();
     switch (stage) {
         case Stage::Idle:
@@ -213,15 +212,16 @@ SamplerMainComponent::SamplerMainComponent(const juce::String& initial_bundle_pa
     };
     addAndMakeVisible(m_bend_panel);
 
-    auto setup_tab = [this](juce::TextButton& btn, bool show_weights_tab) {
+    auto setup_tab = [this](juce::TextButton& btn, int tab_idx) {
         btn.setRadioGroupId(102);
         btn.setClickingTogglesState(true);
         btn.setColour(juce::TextButton::buttonOnColourId, UIConstants::Colors::violet);
         btn.setColour(juce::TextButton::buttonColourId, UIConstants::Colors::surface_card);
-        btn.onClick = [this, show_weights_tab]() {
-            m_bend_panel.setVisible(!show_weights_tab);
-            m_weight_panel.setVisible(show_weights_tab);
-            if (!show_weights_tab) {
+        btn.onClick = [this, tab_idx]() {
+            m_bend_panel.setVisible(tab_idx == 0);
+            m_weight_panel.setVisible(tab_idx == 1);
+            m_latent_panel.setVisible(tab_idx == 2);
+            if (tab_idx != 1) {
                 m_show_weight_canvas = false;
                 m_weight_peek_active = false;
                 m_weight_panel.set_canvas_shown(false);
@@ -231,16 +231,29 @@ SamplerMainComponent::SamplerMainComponent(const juce::String& initial_bundle_pa
         };
         addAndMakeVisible(btn);
     };
-    setup_tab(m_tab_prompt_btn, false);
-    setup_tab(m_tab_weights_btn, true);
+    setup_tab(m_tab_prompt_btn, 0);
+    setup_tab(m_tab_weights_btn, 1);
+    setup_tab(m_tab_latent_btn, 2);
     m_tab_prompt_btn.setToggleState(true, juce::dontSendNotification);
 
+    m_latent_panel.on_latent_changed = [this]() {
+        if (m_engine.is_loaded()) {
+            m_engine.request_redecode_slot(m_user_selected_slot);
+        }
+    };
+    addChildComponent(m_latent_panel);
+
     m_weight_canvas.on_weights_edited = [this](const std::string& layer) {
-        if (layer.empty() ||
-            BendingManager::classify_subsystem(layer) == LayerSubsystem::PromptHead) {
+        const auto sub = BendingManager::classify_subsystem(layer);
+        if (layer.empty() || sub == LayerSubsystem::PromptHead) {
             m_engine.invalidate_prompt_cache();
         }
-        if (m_engine.is_loaded()) {
+        if (!m_engine.is_loaded()) {
+            return;
+        }
+        if (sub == LayerSubsystem::Autoencoder) {
+            m_engine.request_redecode_slot(m_user_selected_slot);
+        } else {
             m_auto_regen_target_slot = m_user_selected_slot;
             m_auto_regen_pending = true;
             m_auto_regen_deadline_ms = juce::Time::getMillisecondCounter() + 150;
@@ -270,11 +283,16 @@ SamplerMainComponent::SamplerMainComponent(const juce::String& initial_bundle_pa
     };
     m_weight_panel.on_canvas_repaint = [this]() { m_weight_canvas.repaint(); };
     m_weight_panel.on_weight_changed = [this](const std::string& layer) {
-        if (layer.empty() ||
-            BendingManager::classify_subsystem(layer) == LayerSubsystem::PromptHead) {
+        const auto sub = BendingManager::classify_subsystem(layer);
+        if (layer.empty() || sub == LayerSubsystem::PromptHead) {
             m_engine.invalidate_prompt_cache();
         }
-        if (m_engine.is_loaded()) {
+        if (!m_engine.is_loaded()) {
+            return;
+        }
+        if (sub == LayerSubsystem::Autoencoder) {
+            m_engine.request_redecode_slot(m_user_selected_slot);
+        } else {
             m_auto_regen_target_slot = m_user_selected_slot;
             m_auto_regen_pending = true;
             m_auto_regen_deadline_ms = juce::Time::getMillisecondCounter() + 150;
@@ -750,10 +768,10 @@ auto SamplerMainComponent::update_focus_info_label() -> void {
         const float dur = snap->duration_sec;
         const float s_sec = m_engine.get_loop_start(active) * dur;
         const float e_sec = m_engine.get_loop_end(active) * dur;
-        info += "  •  Seed #" + juce::String(snap->seed) + "  •  " + juce::String(dur, 2) +
-                "s  •  Range: " + juce::String(s_sec, 2) + "s - " + juce::String(e_sec, 2) + "s";
+        info += "  |  Seed #" + juce::String(snap->seed) + "  |  " + juce::String(dur, 2) +
+                "s  |  Range: " + juce::String(s_sec, 2) + "s - " + juce::String(e_sec, 2) + "s";
     } else {
-        info += "  •  (empty)";
+        info += "  |  (empty)";
     }
     m_focus_info_label.setText(info, juce::dontSendNotification);
 }
@@ -1180,13 +1198,16 @@ auto SamplerMainComponent::resized() -> void {
 
     auto right_col = area.removeFromRight(320);
     auto tab_bar = right_col.removeFromTop(24);
-    const int tab_w = (tab_bar.getWidth() - 4) / 2;
+    const int tab_w = (tab_bar.getWidth() - 8) / 3;
     m_tab_prompt_btn.setBounds(tab_bar.removeFromLeft(tab_w));
     tab_bar.removeFromLeft(4);
-    m_tab_weights_btn.setBounds(tab_bar);
+    m_tab_weights_btn.setBounds(tab_bar.removeFromLeft(tab_w));
+    tab_bar.removeFromLeft(4);
+    m_tab_latent_btn.setBounds(tab_bar);
     right_col.removeFromTop(4);
     m_bend_panel.setBounds(right_col);
     m_weight_panel.setBounds(right_col);
+    m_latent_panel.setBounds(right_col);
     area.removeFromRight(10);
 
     m_weight_canvas.setBounds(area);

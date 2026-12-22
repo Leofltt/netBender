@@ -33,6 +33,7 @@ SamplerWeightBendPanel::SamplerWeightBendPanel(IBendableParameters* params,
     };
     setup_scope(m_scope_dit_btn, ScopeFilter::DiT);
     setup_scope(m_scope_prompt_btn, ScopeFilter::Prompt);
+    setup_scope(m_scope_ae_btn, ScopeFilter::AE);
     setup_scope(m_scope_all_btn, ScopeFilter::All);
     m_scope_dit_btn.setToggleState(true, juce::dontSendNotification);
 
@@ -180,12 +181,7 @@ auto SamplerWeightBendPanel::set_canvas_shown(bool shown) -> void {
 auto SamplerWeightBendPanel::refresh_layers() -> void {
     m_all_layers.clear();
     if (m_params != nullptr) {
-        for (const auto& name : m_params->get_available_layers()) {
-            const auto sub = BendingManager::classify_subsystem(name);
-            if (sub != LayerSubsystem::Autoencoder) {
-                m_all_layers.push_back(name);
-            }
-        }
+        m_all_layers = m_params->get_available_layers();
     }
 
     m_bridge_src_combo.clear(juce::dontSendNotification);
@@ -211,6 +207,9 @@ auto SamplerWeightBendPanel::rebuild_layer_combo() -> void {
             continue;
         }
         if (m_scope == ScopeFilter::Prompt && sub != LayerSubsystem::PromptHead) {
+            continue;
+        }
+        if (m_scope == ScopeFilter::AE && sub != LayerSubsystem::Autoencoder) {
             continue;
         }
         const auto cat = BendingManager::classify_layer(name);
@@ -328,10 +327,12 @@ auto SamplerWeightBendPanel::resized() -> void {
     area.removeFromTop(6);
 
     auto scope_row = area.removeFromTop(22);
-    const int sw = std::max(40, (scope_row.getWidth() - 8) / 3);
+    const int sw = std::max(36, (scope_row.getWidth() - 12) / 4);
     m_scope_dit_btn.setBounds(scope_row.removeFromLeft(sw));
     scope_row.removeFromLeft(4);
     m_scope_prompt_btn.setBounds(scope_row.removeFromLeft(sw));
+    scope_row.removeFromLeft(4);
+    m_scope_ae_btn.setBounds(scope_row.removeFromLeft(sw));
     scope_row.removeFromLeft(4);
     m_scope_all_btn.setBounds(scope_row);
 

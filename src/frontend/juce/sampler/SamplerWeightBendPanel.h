@@ -31,7 +31,7 @@ public:
     auto resized() -> void override;
 
 private:
-    enum class ScopeFilter { DiT = 0, Prompt, All };
+    enum class ScopeFilter { DiT = 0, Prompt, AE, All };
 
     auto rebuild_layer_combo() -> void;
     auto sync_sliders_from_layer() -> void;
@@ -48,6 +48,7 @@ private:
 
     juce::TextButton m_scope_dit_btn{"DiT"};
     juce::TextButton m_scope_prompt_btn{"PROMPT"};
+    juce::TextButton m_scope_ae_btn{"AE"};
     juce::TextButton m_scope_all_btn{"ALL"};
 
     juce::Label m_cat_label{"", "TYPE"};

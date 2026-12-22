@@ -5,6 +5,7 @@
 #include "SamplerTypes.h"
 #include "TextTokenizer.h"
 #include "../bending/BendingManager.h"
+#include "../bending/LatentTerrainEngine.h"
 #include "../dsp/RtGate.h"
 #include "../dsp/SafetySentry.h"
 #include "../dsp/rtsan_utils.h"
@@ -54,6 +55,12 @@ public:
     [[nodiscard]] auto get_bending_manager() const noexcept -> const BendingManager& {
         return m_bending_manager;
     }
+    [[nodiscard]] auto get_latent_terrain() noexcept -> LatentTerrainEngine& {
+        return m_latent_terrain;
+    }
+    [[nodiscard]] auto get_latent_terrain() const noexcept -> const LatentTerrainEngine& {
+        return m_latent_terrain;
+    }
     auto invalidate_prompt_cache() noexcept -> void {
         m_clear_cache_pending.store(true, std::memory_order_release);
     }
@@ -65,6 +72,7 @@ public:
     auto request_generate_slots(const GenerationRequest& base_req, uint32_t slot_mask) -> void;
     auto request_generate_slots(const std::array<GenerationRequest, k_max_slots>& slot_reqs,
                                 uint32_t slot_mask) -> void;
+    auto request_redecode_slot(int slot_idx) -> void;
     auto cancel_generation() -> void;
 
     // Active slot bank size (4, 8, or 12)
@@ -175,6 +183,8 @@ private:
     std::condition_variable m_worker_cv;
     bool m_stop_worker{false};
     bool m_has_pending_request{false};
+    bool m_has_pending_redecode{false};
+    int m_pending_redecode_slot{-1};
     std::array<GenerationRequest, k_max_slots> m_pending_requests{};
     uint32_t m_pending_slot_mask{0x0Fu};
     std::atomic<bool> m_cancel_requested{false};
@@ -182,6 +192,7 @@ private:
     std::atomic<int> m_slot_count{4};
     PromptEmbeddingCache m_prompt_cache;
     BendingManager m_bending_manager;
+    LatentTerrainEngine m_latent_terrain;
 
     // Progress & slot state
     std::atomic<GenerationProgress::Stage> m_stage{GenerationProgress::Stage::Idle};
