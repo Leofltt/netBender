@@ -23,6 +23,15 @@ enum class LayerCategory {
     Other        // Any remaining tensor parameters
 };
 
+// Subsystem classification for multi-component models (e.g. Stable Audio 3)
+enum class LayerSubsystem {
+    All = 0,
+    PromptHead,   // prompt.* (T5Gemma text encoder / NumberConditioner)
+    DiT,          // dit.* (DiffusionTransformer velocity predictor)
+    Autoencoder,  // ae.* (SAME-S encoder/decoder)
+    Other
+};
+
 // Stochastic Drift Modes
 enum class DriftMode {
     Noise = 0,  // Classic independent uniform/Gaussian jitter per block
@@ -61,6 +70,7 @@ public:
     BendingManager() = default;
 
     static auto classify_layer(const std::string& name) -> LayerCategory;
+    static auto classify_subsystem(const std::string& name) -> LayerSubsystem;
 
     // Layer state accessors
     auto get_layer_state(const std::string& layer_name) const -> LayerBendingState;
@@ -131,8 +141,8 @@ public:
     auto set_random_seed(uint64_t seed) -> void;
 
     // Core weight calculation and upload to backend
-    auto apply_bending(IBackend* backend, const std::string& active_layer_name, float param_scale,
-                       float param_offset, float param_heat, float param_memory,
+    auto apply_bending(IBendableParameters* backend, const std::string& active_layer_name,
+                       float param_scale, float param_offset, float param_heat, float param_memory,
                        bool param_short_active) -> void;
 
 private:
